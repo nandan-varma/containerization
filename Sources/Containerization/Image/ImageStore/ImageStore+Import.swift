@@ -222,6 +222,26 @@ extension ImageStore {
                 }
                 try fm.removeItem(at: tempFile)
             }
+            try await self.commit(encodedDigest: digest.encoded)
+        }
+
+        /// Commits a finished, digest-verified layer to the content store right away, so that a later
+        /// failure of the pull does not discard it and a retry reuses it.
+        ///
+        /// The layer is hard linked, not moved: the copy in `ingestDir` stays, so the pull still holds
+        /// the layer if a concurrent cleanup of unreferenced blobs removes it from the store before the
+        /// pull completes. `completeIngestSession` puts it back in that case.
+        private func commit(encodedDigest: String) async throws {
+            let (id, dir) = try await contentStore.newIngestSession()
+            do {
+                try FileManager.default.linkItem(
+                    at: ingestDir.appendingPathComponent(encodedDigest),
+                    to: dir.appendingPathComponent(encodedDigest))
+                try await contentStore.completeIngestSession(id)
+            } catch {
+                try? await contentStore.cancelIngestSession(id)
+                throw error
+            }
         }
 
         @discardableResult
